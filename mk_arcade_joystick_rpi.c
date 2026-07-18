@@ -1,6 +1,7 @@
 /*
  *  Arcade Joystick Driver for RaspberryPi
  *
+ *  Copyright (c) 2026 Daniel Martin
  *  Copyright (c) 2023 Daniel Moreno
  *  Copyright (c) 2018 Mark Spaeth
  *  Copyright (c) 2014 Matthieu Proucelle
@@ -28,6 +29,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/of.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
 #include <linux/module.h>
@@ -120,6 +122,11 @@ MODULE_LICENSE("GPL");
 #define HAVE_TIMER_SETUP
 #endif
 
+/* Compatibility layer for deprecated/removed timer interfaces */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0)
+#define del_timer_sync timer_delete_sync
+#endif
+
 static volatile unsigned *gpio;
 static volatile unsigned *bsc0;
 static volatile unsigned *bsc1;
@@ -208,7 +215,7 @@ struct mk_subdev {
 
 static struct mk *mk_base;
 
-static const int mk_data_size = 16;
+#define MK_DATA_SIZE 16
 static const int mk_max_mcp_arcade_buttons = 16;
 
 // Map of the gpios :                            up, down, left, right, start, select, a,  b,  tr, y,  x,  tl, hk
@@ -221,8 +228,8 @@ static const int mk_arcade_gpioa_maps[] =      { 0,  1,    2,    3,     4,     5
 // Map of the mcp23017 on GPIOB                  tr, y,    x,    tl,    hk,    tr2,    z,  tl2
 static const int mk_arcade_gpiob_maps[] =      { 0,  1,    2,    3,     4,     5,      6,  7 };
 
-// Map joystick on the b+ GPIOS with TFT         up, down, left, right, start, select, a,  b,  tr, y,  x,  tl
-static const int mk_arcade_gpio_maps_tft[] =   { 21, 13,   26,   19,    5,     6,      22, 4,  20, 17, 27, 16 };
+// Map joystick on the b+ GPIOS with TFT         up, down, left, right, start, select, a,  b,  tr, y,  x,  tl, hk
+static const int mk_arcade_gpio_maps_tft[] =   { 21, 13,   26,   19,    5,     6,      22, 4,  20, 17, 27, 16, -1 };
 
 static const short mk_arcade_gpio_btn[] = {
 	BTN_START, BTN_SELECT, BTN_A, BTN_B, BTN_TR, BTN_Y, BTN_X, BTN_TL, BTN_MODE, BTN_TR2, BTN_Z, BTN_TL2
@@ -451,7 +458,7 @@ static void mk_input_report(struct mk_pad * pad, unsigned char * data) {
 
 static void mk_process_packet(struct mk *mk) {
 
-    unsigned char data[mk_data_size];
+    unsigned char data[MK_DATA_SIZE];
     struct mk_pad *pad;
     int i;
 
@@ -551,7 +558,7 @@ static int __init mk_setup_pad_i2c(struct mk *mk, int idx, char i2cdev, int i2ca
 
     for (i = 0; i < 2; i++)
         input_set_abs_params(pad->dev, ABS_X + i, -1, 1, 0, 0);
-    for (i = 0; i < mk_max_mcp_arcade_buttons; i++)
+    for (i = 0; i < ARRAY_SIZE(mk_arcade_gpio_btn); i++)
         __set_bit(mk_arcade_gpio_btn[i], pad->dev->keybit);
 
     i2c_init(pad->i2cdev);
@@ -637,7 +644,7 @@ static int __init mk_setup_pad_gpio(struct mk *mk, int idx, int pad_type) {
 
     for (i = 0; i < 2; i++)
         input_set_abs_params(pad->dev, ABS_X + i, -1, 1, 0, 0);
-    for (i = 0; i < mk_max_arcade_buttons; i++)
+    for (i = 0; i < ARRAY_SIZE(mk_arcade_gpio_btn); i++)
         __set_bit(mk_arcade_gpio_btn[i], pad->dev->keybit);
 
     mk->pad_count[pad_type]++;
@@ -662,7 +669,7 @@ static int __init mk_setup_pad_gpio(struct mk *mk, int idx, int pad_type) {
     }
 
     // Initialize GPIO
-    for (i = 0; i < mk_max_arcade_buttons; i++) {
+    for (i = 0; i < MK_MAX_BUTTONS; i++) {
         printk("GPIO = %d\n", pad->gpio_maps[i]);
 	if (pad->gpio_maps[i] != -1)                     // to avoid unused buttons
 	    setGpioAsInput(pad->gpio_maps[i]);
